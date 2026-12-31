@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { clearElongationProvenance } from '../../shared/elongation';
 import {
   defaults,
   proofsEqual,
@@ -76,6 +77,37 @@ function handleTablistKeyDown(
   });
 }
 
+function getSealRadii(doc: Doc) {
+  const fallback = Math.round(doc.p.radius ?? defaults.radius);
+  const top = Math.round(doc.p.topRadius ?? fallback);
+  const bottom = Math.round(doc.p.bottomRadius ?? fallback);
+  return {
+    top,
+    bottom,
+    split: top !== bottom,
+    sliderValue: Math.max(24, Math.min(300, Math.round((top + bottom) / 2))),
+  };
+}
+
+function formatSealRadii(radii: ReturnType<typeof getSealRadii>, isRtl: boolean): string {
+  if (!radii.split) return String(radii.top);
+  return isRtl
+    ? `علوي ${radii.top} / سفلي ${radii.bottom}`
+    : `Top ${radii.top} / Bottom ${radii.bottom}`;
+}
+
+function findSpecimenTextarea(mode: Mode, script: 'en' | 'ar'): HTMLTextAreaElement | null {
+  const ids =
+    mode === 'mix'
+      ? [script === 'ar' ? 'ctl-text-ar' : 'ctl-text-en']
+      : ['ctl-text', script === 'ar' ? 'ctl-text-ar' : 'ctl-text-en'];
+  for (const id of ids) {
+    const el = document.getElementById(id);
+    if (el instanceof HTMLTextAreaElement) return el;
+  }
+  return null;
+}
+
 function sealQuestion(doc: Doc, mode: Mode): string {
   if (mode === 'ar') {
     if (doc.ar.text.includes('وْ')) {
@@ -133,8 +165,13 @@ export function Studio({
   const [viewportHeight, setViewportHeight] = useState<number | null>(null);
 
   const stageRef = useRef<HTMLDivElement>(null);
+  const exportRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const sheetTriggerRef = useRef<HTMLElement | null>(null);
+  const selectionByScriptRef = useRef<{
+    en: { start: number; end: number } | null;
+    ar: { start: number; end: number } | null;
+  }>({ en: null, ar: null });
 
   useEffect(() => {
     setScript(mode === 'ar' ? 'ar' : 'en');
@@ -179,12 +216,43 @@ export function Studio({
     return () => ro.disconnect();
   }, []);
 
-  // Register A & B SVG elements for PNG export
+  // Register independent A & B SVG elements for PNG export regardless of view or viewport
   useEffect(() => {
-    if (!onRegisterSvgs || !stageRef.current) return;
-    const svgs = Array.from(stageRef.current.querySelectorAll<SVGSVGElement>('svg.proof-svg'));
-    if (svgs.length > 0) onRegisterSvgs(svgs);
-  }, [onRegisterSvgs, pair.a, pair.b, view, isMobile, mobileShowA, holdingA]);
+    if (!onRegisterSvgs || !exportRef.current) return;
+    const svgs = Array.from(exportRef.current.querySelectorAll<SVGSVGElement>('svg.proof-export-svg'));
+    if (svgs.length >= 2) onRegisterSvgs(svgs.slice(0, 2));
+  }, [onRegisterSvgs, pair.a, pair.b, clock.t]);
+
+  // Track caret/selection for specimen textareas (including single-script #ctl-text)
+  useEffect(() => {
+    const capture = (target: EventTarget | null) => {
+      const el = target instanceof HTMLTextAreaElement ? target : document.activeElement;
+      if (!(el instanceof HTMLTextAreaElement)) return;
+      let targetScript: 'en' | 'ar' | null = null;
+      if (el.id === 'ctl-text-en') targetScript = 'en';
+      else if (el.id === 'ctl-text-ar') targetScript = 'ar';
+      else if (el.id === 'ctl-text') targetScript = mode === 'ar' ? 'ar' : 'en';
+      if (!targetScript) return;
+      selectionByScriptRef.current[targetScript] = {
+        start: el.selectionStart ?? el.value.length,
+        end: el.selectionEnd ?? el.value.length,
+      };
+    };
+    const onEvent = (e: Event) => capture(e.target);
+    const onSelectionChange = () => capture(document.activeElement);
+    document.addEventListener('selectionchange', onSelectionChange);
+    document.addEventListener('keyup', onEvent, true);
+    document.addEventListener('mouseup', onEvent, true);
+    document.addEventListener('input', onEvent, true);
+    document.addEventListener('focusout', onEvent, true);
+    return () => {
+      document.removeEventListener('selectionchange', onSelectionChange);
+      document.removeEventListener('keyup', onEvent, true);
+      document.removeEventListener('mouseup', onEvent, true);
+      document.removeEventListener('input', onEvent, true);
+      document.removeEventListener('focusout', onEvent, true);
+    };
+  }, [mode]);
 
   // Escape & focus return for mobile sheet
   useEffect(() => {
@@ -234,21 +302,50 @@ export function Studio({
 
   const insert = useCallback(
     (s: string) => {
-      const targetId = script === 'ar' ? 'ctl-text-ar' : 'ctl-text-en';
-      const activeEl = document.activeElement;
-      if (activeEl instanceof HTMLTextAreaElement && activeEl.id === targetId) {
-        const start = activeEl.selectionStart ?? activeEl.value.length;
-        const end = activeEl.selectionEnd ?? start;
-        const nextText = activeEl.value.slice(0, start) + s + activeEl.value.slice(end);
-        edit({ [script]: { ...pair.b[script], text: nextText } } as Partial<Doc>);
-        requestAnimationFrame(() => {
-          activeEl.selectionStart = activeEl.selectionEnd = start + s.length;
-        });
-        return;
+      const targetScript: 'en' | 'ar' = mode === 'mix' ? script : mode;
+      const currentText = pair.b[targetScript].text;
+      const field = findSpecimenTextarea(mode, targetScript);
+      const saved = selectionByScriptRef.current[targetScript];
+
+      let rawStart = currentText.length;
+      let rawEnd = currentText.length;
+      if (field && document.activeElement === field) {
+        rawStart = field.selectionStart ?? currentText.length;
+        rawEnd = field.selectionEnd ?? rawStart;
+      } else if (saved) {
+        rawStart = saved.start;
+        rawEnd = saved.end;
+      } else if (field && field.selectionStart !== null) {
+        rawStart = field.selectionStart;
+        rawEnd = field.selectionEnd ?? rawStart;
       }
-      edit({ [script]: { ...pair.b[script], text: pair.b[script].text + s } } as Partial<Doc>);
+
+      const start = Math.max(0, Math.min(rawStart, currentText.length));
+      const end = Math.max(start, Math.min(rawEnd, currentText.length));
+      const nextText = currentText.slice(0, start) + s + currentText.slice(end);
+      const nextCaret = start + s.length;
+      selectionByScriptRef.current[targetScript] = { start: nextCaret, end: nextCaret };
+
+      if (targetScript === 'ar') {
+        edit({
+          ar: { ...pair.b.ar, text: nextText },
+          p: clearElongationProvenance(pair.b.p),
+        });
+      } else {
+        edit({
+          en: { ...pair.b.en, text: nextText },
+        });
+      }
+
+      requestAnimationFrame(() => {
+        const targetField = findSpecimenTextarea(mode, targetScript);
+        if (targetField) {
+          targetField.focus();
+          targetField.setSelectionRange(nextCaret, nextCaret);
+        }
+      });
     },
-    [edit, pair.b, script],
+    [edit, mode, pair.b, script],
   );
 
   const editor: Editor = useMemo(
@@ -266,8 +363,10 @@ export function Studio({
 
   const matched = useMemo(() => proofsEqual(pair.a, pair.b), [pair.a, pair.b]);
   const isSeal = pair.b.fx === 'seal';
-  const radiusA = Math.round(pair.a.p.radius ?? defaults.radius);
-  const radiusB = Math.round(pair.b.p.radius ?? defaults.radius);
+  const radiiA = useMemo(() => getSealRadii(pair.a), [pair.a]);
+  const radiiB = useMemo(() => getSealRadii(pair.b), [pair.b]);
+  const radiiLabelA = formatSealRadii(radiiA, isRtl);
+  const radiiLabelB = formatSealRadii(radiiB, isRtl);
 
   const activeLesson = useMemo(() => {
     if (lessonContext.id === pair.b.lesson || lessonContext.isBroadBrief) return lessonContext;
@@ -300,14 +399,17 @@ export function Studio({
   const labelA = blind
     ? isRtl ? 'نموذج ١' : 'Sample 1'
     : isSeal
-      ? isRtl ? `المرجع · ${radiusA}` : `Reference · ${radiusA}`
+      ? isRtl ? `المرجع · ${radiiLabelA}` : `Reference · ${radiiLabelA}`
       : isRtl ? 'المرجع' : 'Reference';
 
   const labelB = blind
     ? isRtl ? 'نموذج ٢' : 'Sample 2'
     : isSeal
-      ? isRtl ? `نسختك · ${radiusB}` : `Your version · ${radiusB}`
+      ? isRtl ? `نسختك · ${radiiLabelB}` : `Your version · ${radiiLabelB}`
       : isRtl ? 'نسختك' : 'Your version';
+
+  const smallNameA = blind ? (isRtl ? 'نموذج ١' : 'Sample 1') : 'A';
+  const smallNameB = blind ? (isRtl ? 'نموذج ٢' : 'Sample 2') : 'B';
 
   const renderPrimaryControl = () => {
     if (isSeal) {
@@ -315,7 +417,7 @@ export function Studio({
         <div className="primary-lesson-control">
           <label className="primary-control-label" htmlFor="seal-radius">
             <span>{isRtl ? 'نصف القطر' : 'Radius'}</span>
-            <output className="tabular-val" htmlFor="seal-radius">{radiusB}</output>
+            <output className="tabular-val" htmlFor="seal-radius">{radiiLabelB}</output>
           </label>
           <input
             id="seal-radius"
@@ -323,7 +425,7 @@ export function Studio({
             min={24}
             max={300}
             step={1}
-            value={radiusB}
+            value={radiiB.sliderValue}
             aria-label={isRtl ? 'نصف قطر الشعار' : 'Seal radius'}
             onChange={(e) => {
               const val = Number(e.target.value);
@@ -393,6 +495,7 @@ export function Studio({
     <main
       id="main-content"
       className={`studio-shell ${secondaryTab ? 'has-secondary' : ''}`}
+      data-blind={blind ? 'true' : undefined}
       lang={isRtl ? 'ar' : 'en'}
       dir={isRtl ? 'rtl' : 'ltr'}
       style={studioStyle}
@@ -768,19 +871,19 @@ export function Studio({
         {showSmallCheck && (
           <section className="small-check-strip" aria-label="Small-size check">
             <div className="small-check-item">
-              <span className="small-check-label">64 px · A</span>
+              <span className="small-check-label">64 px · {smallNameA}</span>
               <div className="small-check-box is-64"><Proof d={pair.a} /></div>
             </div>
             <div className="small-check-item">
-              <span className="small-check-label">64 px · B</span>
+              <span className="small-check-label">64 px · {smallNameB}</span>
               <div className="small-check-box is-64"><Proof d={pair.b} /></div>
             </div>
             <div className="small-check-item">
-              <span className="small-check-label">240 px · A</span>
+              <span className="small-check-label">240 px · {smallNameA}</span>
               <div className="small-check-box is-240"><Proof d={pair.a} /></div>
             </div>
             <div className="small-check-item">
-              <span className="small-check-label">240 px · B</span>
+              <span className="small-check-label">240 px · {smallNameB}</span>
               <div className="small-check-box is-240"><Proof d={pair.b} /></div>
             </div>
           </section>
@@ -994,6 +1097,11 @@ export function Studio({
           </div>
         </div>
       )}
+      {/* Independent offscreen proofs so PNG export always captures both A and B */}
+      <div ref={exportRef} className="export-proof-mirror" aria-hidden="true">
+        <Proof d={pair.a} t={clock.t} exportOnly />
+        <Proof d={pair.b} t={clock.t} exportOnly />
+      </div>
     </main>
   );
 }

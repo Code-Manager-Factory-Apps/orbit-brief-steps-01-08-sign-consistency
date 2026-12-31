@@ -14,7 +14,7 @@ import {
 } from '../../shared/elongation';
 import { families, shape, type Family } from '../../shared/fonts';
 import { Grid } from './Grid';
-import { parseAmbiguousSignLine, type SignArrow } from '../../shared/sign';
+import { hasUncertainSignInline, isSignDoc, parseAmbiguousSignLine, type SignArrow } from '../../shared/sign';
 import type { LessonContext } from '../lessons/data';
 import './edit.css';
 
@@ -114,13 +114,22 @@ const COPY = {
     inlinePreview: 'Separate bidi test preview',
     signCode: 'Destination code', signArrow: 'Physical arrow', signParse: 'Recover fields from a sign line',
     figures: 'Figures', proportional: 'Proportional', tabular: 'Tabular', defaultFigures: 'Default', figureStyle: 'Figure style', figureWidth: 'Figure width', marks: 'Arabic marks',
-    layout: 'Bilingual layout',
+    layout: 'Bilingual order & layout',
     layouts: {
       en: 'English first',
       ar: 'Arabic first',
       stack: 'Stacked',
       side: 'Side by side',
     },
+    coverage: 'Language visibility',
+    covers: {
+      none: 'Both languages',
+      en: 'Cover English',
+      ar: 'Cover العربية',
+    },
+    signToggle: 'Destination code & arrow',
+    signUncertainNote: 'Saved inline line looks like a sign but needs review before replacing fields.',
+    signLoadRecovery: 'Review inline line',
     font: 'Font family',
     size: 'Size',
     weight: 'Weight',
@@ -194,13 +203,22 @@ const COPY = {
     inlinePreview: 'معاينة اختبار الاتجاه المنفصل',
     signCode: 'رمز الوجهة', signArrow: 'اتجاه السهم الفعلي', signParse: 'استعادة الحقول من سطر لافتة',
     figures: 'الأرقام', proportional: 'متناسبة', tabular: 'جدولية', defaultFigures: 'افتراضي', figureStyle: 'نمط الأرقام', figureWidth: 'عرض الأرقام', marks: 'حركات عربية',
-    layout: 'تخطيط اللغتين',
+    layout: 'ترتيب وتخطيط اللغتين',
     layouts: {
       en: 'الإنجليزية أولاً',
       ar: 'العربية أولاً',
       stack: 'متراكم',
       side: 'جنباً إلى جنب',
     },
+    coverage: 'إظهار اللغتين',
+    covers: {
+      none: 'اللغتان معاً',
+      en: 'تغطية الإنجليزية',
+      ar: 'تغطية العربية',
+    },
+    signToggle: 'رمز الوجهة والسهم',
+    signUncertainNote: 'يبدو سطر الاختبار محفوظاً كسطر لافتة غير مؤكد؛ راجعيه قبل الاستبدال.',
+    signLoadRecovery: 'مراجعة السطر للاستعادة',
     font: 'الخط',
     size: 'الحجم',
     weight: 'الوزن',
@@ -458,8 +476,17 @@ export function Edit({ d, set, script, activeLesson }: EditProps) {
   const [parseLine, setParseLine] = useState('');
   const [parseMessage, setParseMessage] = useState('');
   const signArrow: SignArrow = d.sign?.arrow ?? 'right';
-  const signActive = d.sign?.active ?? d.mode === 'mix';
-  const setSign = (patch: Partial<NonNullable<Doc['sign']>>) => set({ sign: { active: signActive, code: d.sign?.code ?? 'B-12', arrow: signArrow, ...patch } });
+  const signActive = isSignDoc(d);
+  const uncertainInlineSign = hasUncertainSignInline(d);
+  const setSign = (patch: Partial<NonNullable<Doc['sign']>>) =>
+    set({
+      sign: {
+        active: patch.active ?? signActive,
+        code: d.sign?.code ?? '',
+        arrow: d.sign?.arrow ?? 'right',
+        ...patch,
+      },
+    });
   const marks = [
     { char: 'َ', en: 'fatha', ar: 'فَتْحَة', spokenAr: 'فتحة' }, { char: 'ً', en: 'tanwin fatha', ar: 'تنوين فتح', spokenAr: 'تنوين فتح' },
     { char: 'ُ', en: 'damma', ar: 'ضَمَّة', spokenAr: 'ضمة' }, { char: 'ٌ', en: 'tanwin damma', ar: 'تنوين ضم', spokenAr: 'تنوين ضم' },
@@ -589,18 +616,89 @@ export function Edit({ d, set, script, activeLesson }: EditProps) {
             </div>
           </div>
 
-          <details className="ctl-section" open={activeLesson?.relevantControls.some((c) => ['sign', 'layout', 'inline'].includes(c)) || undefined}>
+          <details className="ctl-section" open={activeLesson?.relevantControls.some((c) => ['sign', 'layout', 'inline'].includes(c)) || uncertainInlineSign || undefined}>
             <summary>{uiLang === 'ar' ? 'اللافتة والتخطيط' : 'Sign & Layout'}</summary>
-          {signActive ? <section className="sign-controls" aria-label={uiLang === 'ar' ? 'حقول اللافتة' : 'Sign fields'}>
-            <label className="ctl-label" htmlFor="ctl-sign-code">{t.signCode}</label>
-            <input id="ctl-sign-code" dir="ltr" value={d.sign?.code ?? 'B-12'} onChange={(e) => setSign({ code: e.target.value })} />
-            <span className="ctl-label">{t.signArrow}</span>
-            <div className="ctl-seg" id="ctl-sign-arrow">{([{id:'right' as const,label:'→'}, {id:'left' as const,label:'←'}, {id:'none' as const,label:'—'}]).map((a) => <button key={a.id} type="button" aria-label={`${t.signArrow}: ${a.label}`} aria-pressed={signArrow === a.id} className={signArrow === a.id ? 'is-active' : ''} onClick={() => setSign({ arrow: a.id })}>{a.label}</button>)}</div>
+          <section className="sign-controls" aria-label={uiLang === 'ar' ? 'حقول اللافتة' : 'Sign fields'}>
+            <label className="ctl-check">
+              <input
+                type="checkbox"
+                checked={signActive}
+                onChange={(e) => setSign({ active: e.target.checked })}
+              />
+              <span>{t.signToggle}</span>
+            </label>
+            {signActive ? (
+              <>
+                <label className="ctl-label" htmlFor="ctl-sign-code">{t.signCode}</label>
+                <input
+                  id="ctl-sign-code"
+                  dir="ltr"
+                  value={d.sign?.code ?? ''}
+                  onChange={(e) => setSign({ active: true, code: e.target.value })}
+                />
+                <span className="ctl-label">{t.signArrow}</span>
+                <div className="ctl-seg" id="ctl-sign-arrow">
+                  {([{ id: 'right' as const, label: '→' }, { id: 'left' as const, label: '←' }, { id: 'none' as const, label: '—' }]).map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      aria-label={`${t.signArrow}: ${a.label}`}
+                      aria-pressed={signArrow === a.id}
+                      className={signArrow === a.id ? 'is-active' : ''}
+                      onClick={() => setSign({ active: true, arrow: a.id })}
+                    >
+                      {a.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : null}
+            {uncertainInlineSign ? (
+              <div className="ctl-block" role="status">
+                <p className="ctl-note">{t.signUncertainNote}</p>
+                <button
+                  type="button"
+                  className="ctl-btn"
+                  onClick={() => {
+                    setParseLine(d.inline);
+                    setParseMessage(parseAmbiguousSignLine(d.inline).note);
+                  }}
+                >
+                  {t.signLoadRecovery}
+                </button>
+              </div>
+            ) : null}
             <label className="ctl-label" htmlFor="ctl-sign-parse">{t.signParse}</label>
             <textarea id="ctl-sign-parse" rows={2} value={parseLine} onChange={(e) => setParseLine(e.target.value)} placeholder="Gate · بوابة · C-27 ←" />
-            <button type="button" className="ctl-btn" onClick={() => { const parsed = parseAmbiguousSignLine(parseLine); if (parsed.en !== undefined) patchRun('en', { text: parsed.en }); if (parsed.ar !== undefined) patchArabicText(parsed.ar); if (parsed.code !== undefined) setSign({ code: parsed.code }); if (parsed.arrow !== undefined) setSign({ arrow: parsed.arrow }); setParseMessage(parsed.note); }}>{uiLang === 'ar' ? 'استعادة الحقول' : 'Apply parsed fields'}</button>
+            <button
+              type="button"
+              className="ctl-btn"
+              onClick={() => {
+                const parsed = parseAmbiguousSignLine(parseLine);
+                const nextPatch: Partial<Doc> = {};
+                if (parsed.en !== undefined) nextPatch.en = { ...d.en, text: parsed.en };
+                if (parsed.ar !== undefined) {
+                  nextPatch.ar = { ...d.ar, text: parsed.ar };
+                  nextPatch.p = clearElongationProvenance(d.p);
+                }
+                if (parsed.code !== undefined || (parsed.arrow !== undefined && parsed.arrow !== 'none')) {
+                  nextPatch.sign = {
+                    active: true,
+                    code: parsed.code ?? d.sign?.code ?? '',
+                    arrow: parsed.arrow ?? d.sign?.arrow ?? 'none',
+                  };
+                }
+                if (parseLine.trim() && parseLine.trim() === d.inline.trim() && (parsed.en || parsed.ar || parsed.code || (parsed.arrow && parsed.arrow !== 'none'))) {
+                  nextPatch.inline = '';
+                }
+                if (Object.keys(nextPatch).length > 0) set(nextPatch);
+                setParseMessage(parsed.note);
+              }}
+            >
+              {uiLang === 'ar' ? 'استعادة الحقول' : 'Apply parsed fields'}
+            </button>
             {parseMessage ? <p className="ctl-note" role="status">{parseMessage}</p> : null}
-          </section> : null}
+          </section>
 
           <div className="field ctl-block" id="ctl-inline">
             <div className="ctl-head">
@@ -672,6 +770,35 @@ export function Edit({ d, set, script, activeLesson }: EditProps) {
                   {t.layouts[lay]}
                 </button>
               ))}
+            </div>
+          </div>
+
+          <div className="field ctl-block" id="ctl-cover">
+            <div className="ctl-head">
+              <span className="ctl-label">{t.coverage}</span>
+              <button
+                type="button"
+                className="ctl-reset"
+                onClick={() => set({ cover: 'none' })}
+              >
+                {t.reset}
+              </button>
+            </div>
+            <div className="ctl-seg">
+              {(['none', 'en', 'ar'] as const).map((cov) => {
+                const active = (d.cover ?? 'none') === cov;
+                return (
+                  <button
+                    key={cov}
+                    type="button"
+                    aria-pressed={active}
+                    className={active ? 'is-active' : ''}
+                    onClick={() => set({ cover: cov })}
+                  >
+                    {t.covers[cov]}
+                  </button>
+                );
+              })}
             </div>
           </div>
           </details>
@@ -1347,25 +1474,37 @@ export function Effects({ d, set, clock, tick, preview }: EditProps) {
               id="ctl-topRadius"
               label={t.topRadius}
               value={param('topRadius')}
-              min={35}
-              max={200}
+              min={24}
+              max={300}
               step={1}
               defaultValue={defaults.topRadius}
               resetLabel={t.reset}
-              onChange={(topRadius) => patchP({ topRadius })}
-              onReset={() => patchP({ topRadius: defaults.topRadius })}
+              onChange={(topRadius) => {
+                const currentBottom = param('bottomRadius');
+                patchP(topRadius === currentBottom ? { topRadius, radius: topRadius } : { topRadius });
+              }}
+              onReset={() => {
+                const currentBottom = param('bottomRadius');
+                patchP(defaults.topRadius === currentBottom ? { topRadius: defaults.topRadius, radius: defaults.topRadius } : { topRadius: defaults.topRadius });
+              }}
             />
             <NumControl
               id="ctl-bottomRadius"
               label={t.bottomRadius}
               value={param('bottomRadius')}
-              min={35}
-              max={200}
+              min={24}
+              max={300}
               step={1}
               defaultValue={defaults.bottomRadius}
               resetLabel={t.reset}
-              onChange={(bottomRadius) => patchP({ bottomRadius })}
-              onReset={() => patchP({ bottomRadius: defaults.bottomRadius })}
+              onChange={(bottomRadius) => {
+                const currentTop = param('topRadius');
+                patchP(bottomRadius === currentTop ? { bottomRadius, radius: bottomRadius } : { bottomRadius });
+              }}
+              onReset={() => {
+                const currentTop = param('topRadius');
+                patchP(defaults.bottomRadius === currentTop ? { bottomRadius: defaults.bottomRadius, radius: defaults.bottomRadius } : { bottomRadius: defaults.bottomRadius });
+              }}
             />
           </div>
         ) : null}

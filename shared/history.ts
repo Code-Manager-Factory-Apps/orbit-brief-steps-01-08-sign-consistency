@@ -40,6 +40,7 @@ function makeInitialState(mode: Mode): HistoryState {
 
 export function useProject(mode: Mode) {
   const [history, setHistory] = useState<HistoryState>(() => makeInitialState(mode));
+  const [persistError, setPersistError] = useState<string | null>(null);
 
   useEffect(() => {
     setHistory((current) => (current.pair.b.mode === mode ? current : makeInitialState(mode)));
@@ -47,10 +48,20 @@ export function useProject(mode: Mode) {
 
   useEffect(() => {
     if (history.pair.a.mode !== mode || history.pair.b.mode !== mode) return;
+    const serialized = JSON.stringify(history.pair);
     try {
-      localStorage.setItem(`${DRAFT_PREFIX}${mode}`, JSON.stringify(history.pair));
-    } catch {
-      /* private browsing and quota limits must not break editing */
+      const existing = localStorage.getItem(`${DRAFT_PREFIX}${mode}`);
+      if (existing === serialized) {
+        setPersistError(null);
+        return;
+      }
+      localStorage.setItem(`${DRAFT_PREFIX}${mode}`, serialized);
+      setPersistError(null);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      setPersistError(
+        `Draft could not be saved to browser storage (${detail}). Download a JSON project to keep your edits.`,
+      );
     }
   }, [history.pair, mode]);
 
@@ -153,8 +164,9 @@ export function useProject(mode: Mode) {
       canRedo: history.future.length > 0,
       isDirty,
       markSaved,
+      persistError,
     }),
-    [history.pair, history.past.length, history.future.length, edit, load, act, critique, isDirty, markSaved],
+    [history.pair, history.past.length, history.future.length, edit, load, act, critique, isDirty, markSaved, persistError],
   );
 }
 

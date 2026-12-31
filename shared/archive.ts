@@ -184,10 +184,33 @@ function portablePair(pair: Pair): Pair {
 
 function formatTranscriptDoc(label: string, doc: Pair['a']): string {
   const sign = resolveSign(doc);
-  const signBlock = sign.active
-    ? `Sign: ${sign.summaryText}\nCode: ${sign.code || '(none)'} | Arrow: ${sign.arrowGlyph || 'none'} (${sign.arrowSpokenEn || 'none'})\n`
-    : '';
-  return `${label}\nEnglish: ${doc.en.text}\nArabic: ${doc.ar.text}\n${signBlock}Mode: ${doc.mode} | Treatment: ${doc.fx}\nFonts: ${doc.en.font}; ${doc.ar.font}\n`;
+  const lines: string[] = [label];
+  if (sign.active) {
+    lines.push(`Sign: ${sign.summaryText}`);
+    if (sign.arrowSpokenEn) {
+      lines.push(`Direction: ${sign.arrowSpokenEn}`);
+    }
+  } else {
+    for (const script of sign.order) {
+      if (script === 'en' && doc.en.text.trim()) {
+        lines.push(`English: ${doc.en.text}`);
+      } else if (script === 'ar' && doc.ar.text.trim()) {
+        lines.push(`Arabic: ${doc.ar.text}`);
+      }
+    }
+    if (doc.inline.trim()) {
+      lines.push(`Inline: ${doc.inline.trim()}`);
+    }
+  }
+  const visibleFonts = sign.order
+    .filter((script) => (script === 'en' ? doc.en.text.trim() : doc.ar.text.trim()))
+    .map((script) => (script === 'en' ? doc.en.font : doc.ar.font));
+  const fontSummary = visibleFonts.length > 0
+    ? visibleFonts.join('; ')
+    : (doc.mode === 'ar' ? doc.ar.font : doc.en.font);
+  lines.push(`Mode: ${doc.mode} | Treatment: ${doc.fx}`);
+  lines.push(`Fonts: ${fontSummary}`);
+  return `${lines.join('\n')}\n`;
 }
 
 export async function download(kind: 'png' | 'txt' | 'json', pair: Pair, svgs: SVGSVGElement[] = []): Promise<void> {

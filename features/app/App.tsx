@@ -91,8 +91,9 @@ export function App() {
     typeof window !== 'undefined' ? parseRoute(window.location.pathname) : 'lab',
   );
   const [studioMode, setStudioMode] = useState<Mode>(() => readStoredMode());
-  const { pair, edit, load, act, critique, canUndo, canRedo, isDirty, markSaved } =
+  const { pair, edit, load, act, critique, canUndo, canRedo, isDirty, markSaved, persistError } =
     useProject(studioMode);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
   const [lessonMeta, setLessonMeta] = useState<LessonContext | null>(() =>
     readStoredLesson(studioMode),
@@ -176,14 +177,14 @@ export function App() {
   // Unsaved-edits guard on tab close / reload
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (route === 'lab' && isDirty) {
+      if (route === 'lab' && (isDirty || Boolean(persistError) || Boolean(storageWarning))) {
         e.preventDefault();
         e.returnValue = '';
       }
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [route, isDirty]);
+  }, [route, isDirty, persistError, storageWarning]);
 
   // Focus return when returning to a resource page
   useEffect(() => {
@@ -302,8 +303,12 @@ export function App() {
 
         try {
           localStorage.setItem(`${DRAFT_PREFIX}${targetMode}`, JSON.stringify(nextPair));
-        } catch {
-          /* ignore */
+          setStorageWarning(null);
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : String(err);
+          setStorageWarning(
+            `Draft could not be saved to browser storage (${detail}). Download a JSON project to keep your edits.`,
+          );
         }
 
         if (targetMode === studioMode) {
@@ -609,6 +614,23 @@ export function App() {
           >
             Mixed
           </a>
+        </div>
+      )}
+
+      {route === 'lab' && (persistError || storageWarning) && (
+        <div className="persist-alert-banner" role="alert">
+          <span>
+            {isArPage
+              ? 'تعذر حفظ المسودة في تخزين المتصفح. نزّلي نسخة JSON للاحتفاظ بتعديلاتك.'
+              : (persistError || storageWarning)}
+          </span>
+          <button
+            type="button"
+            className="header-action-btn is-primary"
+            onClick={() => void handleDownload('json')}
+          >
+            {isArPage ? 'تنزيل نسخة JSON' : 'Download JSON backup'}
+          </button>
         </div>
       )}
 

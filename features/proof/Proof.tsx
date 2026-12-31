@@ -5,7 +5,7 @@ import { shape, type Shape } from '../../shared/fonts';
 import { cylinderVisible, flattenPath, interpolateDoc, outlinePlacement, transformOutline } from './geometry';
 import './proof.css';
 
-type Props = { d: Doc; t?: number; guides?: string[]; highlight?: string };
+type Props = { d: Doc; t?: number; guides?: string[]; highlight?: string; exportOnly?: boolean };
 type Lines = Shape[];
 type Shaped = { key: string; en: Lines; ar: Lines; destination: Shape | null; warnings: string[] };
 
@@ -104,7 +104,7 @@ function specimen(
   const seal = doc.fx === 'seal';
   const lower = seal && script === 'en';
   const run = seal ? { ...rawRun, size: rawRun.size * SEAL_GLYPH_SCALE } : rawRun;
-  const bothVisible = doc.mode === 'mix' && doc.layout !== 'en' && doc.layout !== 'ar' && !!doc.en.text.trim() && !!doc.ar.text.trim();
+  const bothVisible = doc.mode === 'mix' && doc.cover !== 'en' && doc.cover !== 'ar' && !!doc.en.text.trim() && !!doc.ar.text.trim();
   const mixed = bothVisible && !seal;
   const stacked = doc.fx === 'vertical' && !p.view;
   const rotated = doc.fx === 'vertical' && !stacked;
@@ -273,7 +273,7 @@ function renderDestination(destination: Shape, destinationText: string, doc: Doc
   );
 }
 
-export function Proof({ d, t = 0, guides = [], highlight }: Props) {
+export function Proof({ d, t = 0, guides = [], highlight, exportOnly = false }: Props) {
   const [shaped, setShaped] = useState<Shaped>(empty);
   const [pending, setPending] = useState(true);
   const version = useRef(0);
@@ -329,8 +329,8 @@ export function Proof({ d, t = 0, guides = [], highlight }: Props) {
   }, [d.en, d.ar, stacked, sealMode, baseSign.active, baseSign.destinationText, shapeKey]);
 
   const seal = resolved.fx === 'seal';
-  const enOn = resolved.mode !== 'ar' && resolved.layout !== 'ar' && !!resolved.en.text.trim();
-  const arOn = resolved.mode !== 'en' && resolved.layout !== 'en' && !!resolved.ar.text.trim();
+  const enOn = resolved.mode !== 'ar' && resolved.cover !== 'en' && !!resolved.en.text.trim();
+  const arOn = resolved.mode !== 'en' && resolved.cover !== 'ar' && !!resolved.ar.text.trim();
   const needsDestination = sign.active && !!sign.destinationText;
   const ready = !pending && shaped.key === shapeKey && (!needsDestination || !!shaped.destination);
 
@@ -368,12 +368,12 @@ export function Proof({ d, t = 0, guides = [], highlight }: Props) {
   return (
     <section className="proof" aria-label="Typography proof" data-fx={resolved.fx}>
       <svg
-        className="proof-svg"
+        className={exportOnly ? 'proof-export-svg' : 'proof-svg'}
         data-ready={ready ? 'true' : 'false'}
         data-error={hasLoadError ? 'true' : 'false'}
         viewBox={`0 0 ${vw} ${vh}`}
-        role="img"
-        aria-label={accessibleName || (resolved.mode === 'ar' ? 'معاينة فارغة' : 'Empty proof')}
+        role={exportOnly ? undefined : 'img'}
+        aria-label={exportOnly ? undefined : (accessibleName || (resolved.mode === 'ar' ? 'معاينة فارغة' : 'Empty proof'))}
       >
         <rect className="proof-paper" width={vw} height={vh} rx="8" fill={resolved.paper} />
         {guides.includes('grid') && (

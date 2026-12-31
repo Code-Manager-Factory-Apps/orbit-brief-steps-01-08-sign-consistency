@@ -18,6 +18,7 @@ export interface ResolvedSign {
   arrowSpokenEn: string;
   arrowSpokenAr: string;
   order: ('en' | 'ar')[];
+  covered: 'none' | 'en' | 'ar';
   destinationText: string;
   summaryText: string;
   accessibleName: string;
@@ -26,7 +27,9 @@ export interface ResolvedSign {
 const BIDI_ISOLATE_RE = /[\u2066-\u2069]/g;
 const ARABIC_CHAR_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 const LATIN_CHAR_RE = /[A-Za-z]/;
-const CODE_RE = /\b([A-Z]{1,4}-\d{1,4}[A-Z]?|[A-Z]\d{1,4})\b/g;
+const CODE_PATTERN = '\\b([A-Z]{1,4}-\\d{1,4}[A-Z]?|[A-Z]\\d{1,4})\\b';
+const SINGLE_CODE_RE = new RegExp(CODE_PATTERN);
+const SENTENCE_PUNCT_RE = /[?؟()]/;
 
 function cleanText(value: string): string {
   return value.replace(BIDI_ISOLATE_RE, '').trim();
@@ -50,24 +53,39 @@ function arrowSpokenArFor(arrow: SignArrow): string {
   return '';
 }
 
-function isLegacySignInline(inline: string): boolean {
+function isUnambiguousLegacySign(inline: string): boolean {
   const cleaned = cleanText(inline);
-  if (!cleaned) return false;
-  return /[→←]/.test(cleaned) || CODE_RE.test(cleaned) || cleaned.includes('·');
+  if (!cleaned || SENTENCE_PUNCT_RE.test(cleaned)) return false;
+  if (!/[→←]/.test(cleaned) || !SINGLE_CODE_RE.test(cleaned)) return false;
+  const parsed = parseAmbiguousSignLine(cleaned);
+  return !parsed.ambiguous && Boolean(parsed.code) && (parsed.arrow === 'right' || parsed.arrow === 'left');
+}
+
+export function hasUncertainSignInline(doc: Doc): boolean {
+  if (doc.mode !== 'mix') return false;
+  const cleaned = cleanText(doc.inline);
+  if (!cleaned || SENTENCE_PUNCT_RE.test(cleaned)) return false;
+  if (isUnambiguousLegacySign(cleaned)) return false;
+  const hasArrow = /[→←]|->|<-/.test(cleaned);
+  const hasCode = SINGLE_CODE_RE.test(cleaned);
+  return hasArrow || (hasCode && cleaned.includes('·'));
 }
 
 export function isSignDoc(doc: Doc): boolean {
   if (doc.sign !== undefined) return doc.sign.active;
   if (doc.lesson === 'brief-mix-sign') return true;
-  if (doc.mode === 'mix' && isLegacySignInline(doc.inline)) return true;
+  if (doc.mode === 'mix' && isUnambiguousLegacySign(doc.inline)) return true;
   return false;
 }
 
 function resolveOrder(doc: Doc): ('en' | 'ar')[] {
-  if (doc.mode === 'en' || doc.layout === 'en') return ['en'];
-  if (doc.mode === 'ar' || doc.layout === 'ar') return ['ar'];
-  if (doc.layout === 'stack') return ['ar', 'en'];
-  return ['en', 'ar'];
+  if (doc.mode === 'en') return ['en'];
+  if (doc.mode === 'ar') return ['ar'];
+  const fullOrder: ('en' | 'ar')[] =
+    doc.layout === 'ar' || doc.layout === 'stack' ? ['ar', 'en'] : ['en', 'ar'];
+  if (doc.cover === 'en') return fullOrder.filter((s) => s !== 'en');
+  if (doc.cover === 'ar') return fullOrder.filter((s) => s !== 'ar');
+  return fullOrder;
 }
 
 export function parseAmbiguousSignLine(input: string): {
@@ -102,8 +120,8 @@ export function parseAmbiguousSignLine(input: string): {
     arrow = 'left';
   }
 
-  CODE_RE.lastIndex = 0;
-  const codes = [...new Set([...cleaned.matchAll(CODE_RE)].map((m) => m[1]))];
+  const codeGlobalRe = new RegExp(CODE_PATTERN, 'g');
+  const codes = [...new Set([...cleaned.matchAll(codeGlobalRe)].map((m) => m[1]))];
   let code: string | undefined;
   if (codes.length > 1) {
     ambiguous = true;
@@ -115,7 +133,7 @@ export function parseAmbiguousSignLine(input: string): {
 
   let remainder = cleaned
     .replace(/→|←|->|<-/g, ' ')
-    .replace(CODE_RE, ' ');
+    .replace(new RegExp(CODE_PATTERN, 'g'), ' ');
 
   const rawParts = remainder
     .split(/[·|/\r\n]+/)
@@ -177,6 +195,8 @@ export function resolveSign(doc: Doc): ResolvedSign {
   const active = isSignDoc(doc);
   const enLabel = cleanText(doc.en.text);
   const arLabel = cleanText(doc.ar.text);
+  const covered: 'none' | 'en' | 'ar' =
+    doc.mode === 'mix' && (doc.cover === 'en' || doc.cover === 'ar') ? doc.cover : 'none';
   const order = resolveOrder(doc);
 
   let code = '';
@@ -186,9 +206,15 @@ export function resolveSign(doc: Doc): ResolvedSign {
     code = cleanText(doc.sign.code);
     arrow = doc.sign.arrow;
   } else if (active) {
-    const parsed = parseAmbiguousSignLine(doc.inline);
-    code = parsed.code ?? 'B-12';
-    arrow = parsed.arrow && parsed.arrow !== 'none' ? parsed.arrow : 'right';
+    const cleanedInline = cleanText(doc.inline);
+    if (cleanedInline && isUnambiguousLegacySign(cleanedInline)) {
+      const parsed = parseAmbiguousSignLine(cleanedInline);
+      code = parsed.code ?? '';
+      arrow = parsed.arrow ?? 'none';
+    } else if (doc.lesson === 'brief-mix-sign' && !cleanedInline) {
+      code = 'B-12';
+      arrow = 'right';
+    }
   }
 
   const arrowGlyph = active ? arrowGlyphFor(arrow) : '';
@@ -218,6 +244,7 @@ export function resolveSign(doc: Doc): ResolvedSign {
     arrowSpokenEn,
     arrowSpokenAr,
     order,
+    covered,
     destinationText,
     summaryText,
     accessibleName,
@@ -238,8 +265,12 @@ export function normalizeSignDoc(doc: Doc): Doc {
     return next;
   }
 
-  if (next.lesson === 'brief-mix-sign' || (next.mode === 'mix' && isLegacySignInline(next.inline))) {
-    const parsed = parseAmbiguousSignLine(next.inline);
+  const cleanedInline = cleanText(next.inline);
+
+  // Only auto-migrate unambiguous legacy sign lines with both an explicit code and arrow.
+  // Uncertain or freeform inline text is preserved verbatim for explicit user recovery.
+  if (next.mode === 'mix' && isUnambiguousLegacySign(cleanedInline)) {
+    const parsed = parseAmbiguousSignLine(cleanedInline);
     if (!cleanText(next.en.text) && parsed.en) {
       next.en.text = parsed.en;
     }
@@ -248,11 +279,19 @@ export function normalizeSignDoc(doc: Doc): Doc {
     }
     next.sign = {
       active: true,
-      code: parsed.code ?? 'B-12',
-      arrow: parsed.arrow && parsed.arrow !== 'none' ? parsed.arrow : 'right',
+      code: parsed.code ?? '',
+      arrow: parsed.arrow ?? 'none',
     };
-    // Legacy sign-in-inline caused duplicate words after editing en/ar fields.
     next.inline = '';
+    return next;
+  }
+
+  if (next.lesson === 'brief-mix-sign' && !cleanedInline) {
+    next.sign = {
+      active: true,
+      code: 'B-12',
+      arrow: 'right',
+    };
   }
 
   return next;

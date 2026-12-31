@@ -28,6 +28,7 @@ export interface Doc {
   paper: string;
   align: 'start' | 'center' | 'end';
   layout: 'en' | 'ar' | 'stack' | 'side';
+  cover?: 'none' | 'en' | 'ar';
   inline: string;
   grid: string[];
   lesson: string;
@@ -85,6 +86,7 @@ const FX_SET = new Set<Fx>([
 ]);
 const ALIGNS = new Set<Doc['align']>(['start', 'center', 'end']);
 const LAYOUTS = new Set<Doc['layout']>(['en', 'ar', 'stack', 'side']);
+const COVERS = new Set<NonNullable<Doc['cover']>>(['none', 'en', 'ar']);
 const SIGN_ARROWS = new Set(['right', 'left', 'none']);
 
 export const PARAM_BOUNDS: Record<string, readonly [number, number]> = {
@@ -183,6 +185,7 @@ export function isValidDoc(value: unknown): value is Doc {
     typeof value.fx === 'string' && FX_SET.has(value.fx as Fx) &&
     typeof value.align === 'string' && ALIGNS.has(value.align as Doc['align']) &&
     typeof value.layout === 'string' && LAYOUTS.has(value.layout as Doc['layout']) &&
+    (value.cover === undefined || (typeof value.cover === 'string' && COVERS.has(value.cover as NonNullable<Doc['cover']>))) &&
     typeof value.ink === 'string' && value.ink.trim().length > 0 &&
     typeof value.paper === 'string' && value.paper.trim().length > 0 &&
     typeof value.inline === 'string' &&
@@ -279,6 +282,7 @@ export function proofsEqual(a: Doc, b: Doc): boolean {
     a.mode !== b.mode ||
     a.fx !== b.fx ||
     a.layout !== b.layout ||
+    (a.cover ?? 'none') !== (b.cover ?? 'none') ||
     a.align !== b.align ||
     a.ink !== b.ink ||
     a.paper !== b.paper ||

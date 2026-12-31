@@ -65,10 +65,11 @@ function MixSign({ open }: { open: LessonsProps['open'] }) {
     doc.sign = { active: true, code, arrow };
     doc.inline = '';
     doc.layout = order === 'en' ? 'side' : 'stack';
+    doc.cover = covered ?? 'none';
     return doc;
-  }, [sourceDoc, en, ar, code, arrow, order]);
+  }, [sourceDoc, en, ar, code, arrow, order, covered]);
   const resolved = resolveSign(workingDoc);
-  const labels = resolved.order.map(script => ({ script, text: script === 'en' ? resolved.enLabel : resolved.arLabel })).filter(item => item.text && item.script !== covered);
+  const labels = resolved.order.map(script => ({ script, text: script === 'en' ? resolved.enLabel : resolved.arLabel })).filter(item => item.text);
 
   const handoff = (fresh: boolean, event: MouseEvent<HTMLButtonElement>) => {
     const doc = fresh ? cloneDoc(sourceDoc) : cloneDoc(workingDoc);
